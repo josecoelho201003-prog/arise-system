@@ -455,6 +455,24 @@ body.theme-stealth .btn.danger {
 </section>
 <section class="tab hidden" id="config"><div class="page-intro"><div class="section-eyebrow">SALA DO JOGADOR</div><h1>Configurações</h1><p>Gerencie seu perfil, seus dados e sua identidade.</p></div>
 <div class="card">
+<div class="kicker">CLOUD ACCOUNT</div>
+<h2>Conta e sincronização</h2>
+<p class="muted small">Entre com seu e-mail para guardar seu progresso na nuvem e acessá-lo em outros dispositivos.</p>
+<div id="authSignedOut">
+<form class="form" id="authForm" style="grid-template-columns:minmax(0,1fr)">
+<input id="authEmail" type="email" maxlength="254" autocomplete="email" placeholder="Seu e-mail" required/>
+<input id="authPassword" type="password" minlength="8" maxlength="72" autocomplete="current-password" placeholder="Senha (mínimo 8 caracteres)" required/>
+<div class="actions"><button class="btn primary" type="submit" id="authLogin">Entrar</button><button class="btn" type="button" id="authSignup">Criar conta</button></div>
+</form>
+</div>
+<div id="authSignedIn" hidden>
+<p class="small" id="authUserLabel"></p>
+<div class="actions"><button class="btn" type="button" id="authSyncNow">Sincronizar agora</button><button class="btn danger" type="button" id="authLogout">Sair da conta</button></div>
+</div>
+<p class="small muted" id="authStatus" aria-live="polite">Não conectado à nuvem. O progresso continua salvo neste navegador.</p>
+</div>
+</div>
+<div class="card">
 <div class="kicker">PLAYER SETTINGS</div>
 <h2>Configurações do jogador</h2>
 <p class="muted small">Personalize seu perfil e gerencie seus dados salvos.</p>
@@ -493,7 +511,7 @@ body.theme-stealth .btn.danger {
 </div>
 <div class="section">
 <h2>Dados do sistema</h2>
-<p class="muted small">O progresso fica salvo somente neste navegador e neste dispositivo. Não existe conta, servidor ou sincronização em nuvem. Exporte backups para transferir ou proteger seus dados.</p>
+<p class="muted small">Sem entrar em uma conta, o progresso fica salvo somente neste navegador. Ao entrar, o ARISE sincroniza seus dados com a nuvem. Exporte backups periodicamente como precaução.</p>
 <button class="btn danger" id="resetData" type="button">Restaurar sistema padrão</button>
 </div>
 </div>
@@ -501,8 +519,15 @@ body.theme-stealth .btn.danger {
 </main>
 <footer>ARISE SYSTEM · Seu progresso, sua jornada.</footer>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 
+const SUPABASE_URL='https://wtanevkwpayrzimejshi.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_Z6oc1xYafpdTtpi9vQTVxg_ZkDIje9h';
+const supabaseClient=window.supabase?.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+let currentUser=null;
+let cloudReady=false;
+let cloudSaveTimer=null;
 const KEY='arise_system_v1';
 const defaults={
  name:'Jogador',avatar:'cavaleiro',xp:0,completed:0,quests:[],
@@ -640,6 +665,7 @@ function save(){
  }catch(err){
   console.error('Falha ao salvar o progresso:',err);
  }
+ if(currentUser&&cloudReady)scheduleCloudSave();
  const status=document.getElementById('storageStatus');
  if(status){
   status.textContent=saved
@@ -649,6 +675,83 @@ function save(){
  render();
  return saved;
 }
+
+function authMessage(message,isError=false){
+ const el=document.getElementById('authStatus');if(el){el.textContent=message;el.style.color=isError?'var(--red)':'var(--muted)';}
+}
+function updateAuthUI(){
+ const signedIn=!!currentUser;
+ document.getElementById('authSignedOut').hidden=signedIn;
+ document.getElementById('authSignedIn').hidden=!signedIn;
+ const label=document.getElementById('authUserLabel');if(label)label.textContent=signedIn?'Conectado como '+currentUser.email:'';
+}
+function scheduleCloudSave(){
+ clearTimeout(cloudSaveTimer);
+ cloudSaveTimer=setTimeout(()=>saveToCloud(),900);
+}
+async function saveToCloud(){
+ if(!currentUser||!cloudReady)return;
+ const snapshot=JSON.parse(JSON.stringify(data));
+ authMessage('Sincronizando progresso com a nuvem…');
+ const {error}=await supabaseClient.from('arise_player_data').upsert({user_id:currentUser.id,data:snapshot,updated_at:new Date().toISOString()},{onConflict:'user_id'});
+ if(error){console.error('Erro ao sincronizar:',error);authMessage('Não foi possível sincronizar agora. Seu progresso continua salvo neste navegador.',true);return;}
+ authMessage('✓ Progresso sincronizado com a nuvem.');
+}
+async function loadCloudData(){
+ if(!currentUser)return;
+ cloudReady=false;authMessage('Carregando seu progresso da nuvem…');
+ const {data:row,error}=await supabaseClient.from('arise_player_data').select('data').eq('user_id',currentUser.id).maybeSingle();
+ if(error){console.error('Erro ao carregar dados:',error);authMessage('Erro ao carregar dados da nuvem: '+error.message,true);return;}
+ if(row&&row.data&&typeof row.data==='object'){
+  data=normalizeData(row.data);
+  localStorage.setItem(KEY,JSON.stringify(data));
+  render();
+  authMessage('✓ Progresso da sua conta carregado.');
+ }else{
+  authMessage('Primeiro acesso: salvando seu progresso atual na nuvem.');
+ }
+ cloudReady=true;
+ if(!row)await saveToCloud();
+}
+async function handleAuthSession(session){
+ currentUser=session?.user||null;
+ updateAuthUI();
+ if(currentUser)await loadCloudData();
+ else{cloudReady=false;authMessage('Desconectado. O progresso fica salvo neste navegador.');}
+}
+async function initCloudAuth(){
+ if(!supabaseClient){authMessage('Não foi possível carregar o serviço de autenticação. Verifique sua conexão.',true);return;}
+ const {data:sessionData}=await supabaseClient.auth.getSession();
+ await handleAuthSession(sessionData.session);
+ supabaseClient.auth.onAuthStateChange((_event,session)=>{
+  setTimeout(()=>handleAuthSession(session),0);
+ });
+}
+document.getElementById('authForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const email=document.getElementById('authEmail').value.trim();
+ const password=document.getElementById('authPassword').value;
+ authMessage('Entrando…');
+ const {data:result,error}=await supabaseClient.auth.signInWithPassword({email,password});
+ if(error){authMessage('Não foi possível entrar: '+error.message,true);return;}
+ await handleAuthSession(result.session);
+});
+document.getElementById('authSignup').addEventListener('click',async()=>{
+ const email=document.getElementById('authEmail').value.trim();
+ const password=document.getElementById('authPassword').value;
+ if(!email||password.length<8){authMessage('Informe um e-mail válido e uma senha com pelo menos 8 caracteres.',true);return;}
+ authMessage('Criando conta…');
+ const {data:result,error}=await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});
+ if(error){authMessage('Não foi possível criar a conta: '+error.message,true);return;}
+ if(result.session)await handleAuthSession(result.session);
+ else authMessage('Conta criada! Confira seu e-mail para confirmar o cadastro antes de entrar.');
+});
+document.getElementById('authLogout').addEventListener('click',async()=>{
+ const {error}=await supabaseClient.auth.signOut();
+ if(error){authMessage('Erro ao sair: '+error.message,true);return;}
+ currentUser=null;cloudReady=false;updateAuthUI();authMessage('Você saiu da conta. Seus dados locais permanecem neste dispositivo.');
+});
+document.getElementById('authSyncNow').addEventListener('click',saveToCloud);
 
 const ranks=[['E',0],['D',500],['C',1500],['B',3500],['A',7000],['S',12000]];
 function rankInfo(){let r=ranks[0],next=null;ranks.forEach((x,i)=>{if(data.xp>=x[1]){r=x;next=ranks[i+1]||null}});return {r,next}}
@@ -954,6 +1057,7 @@ window.addEventListener('storage',event=>{
  field.addEventListener('input',()=>{
   data.journal[today()]={mood:document.getElementById('journalMood').value,win:document.getElementById('journalWin').value.trim(),improve:document.getElementById('journalImprove').value.trim()};
   persistOnExit();
+  if(currentUser&&cloudReady)scheduleCloudSave();
  });
 });
 document.getElementById('quickEditName').addEventListener('click',()=>{
@@ -968,6 +1072,7 @@ document.getElementById('quickEditName').addEventListener('click',()=>{
  if(profileField)profileField.value=name;
  try{
   localStorage.setItem(KEY,JSON.stringify(data));
+  if(currentUser&&cloudReady)scheduleCloudSave();
   const status=document.getElementById('storageStatus');
   if(status)status.textContent='✓ Nome atualizado e salvo neste navegador.';
   alert('Nome atualizado para '+name+'!');
@@ -990,6 +1095,7 @@ ensureDayHistory();
 render();
 const initialStorageStatus=document.getElementById('storageStatus');if(initialStorageStatus)initialStorageStatus.textContent='Progresso armazenado localmente neste navegador. Faça backups periódicos para transferir ou proteger seus dados.';
 persistOnExit();
+initCloudAuth();
 
 </script>
 
