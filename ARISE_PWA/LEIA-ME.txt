@@ -1,0 +1,25 @@
+# ARISE SYSTEM — versão PWA inicial
+
+Esta pasta contém uma adaptação do HTML original para instalação como Progressive Web App (PWA). O visual e a lógica principal do sistema foram preservados.
+
+## Arquivos
+- `index.html`: sistema ARISE com metadados PWA e registro do Service Worker.
+- `manifest.webmanifest`: nome, ícones e comportamento de instalação.
+- `service-worker.js`: cache do aplicativo e fallback para abrir a interface quando estiver offline após o primeiro carregamento.
+- `icons/`: ícones do ARISE.
+
+## Como publicar
+1. Envie o conteúdo desta pasta para uma hospedagem de site estático.
+2. A hospedagem deve servir o site por HTTPS (ou localhost durante testes).
+3. Abra o endereço publicado no Android/Chrome ou no iPhone/Safari.
+
+## Instalar
+- Android: abra no Chrome e use “Instalar app” ou “Adicionar à tela inicial”, conforme a opção exibida.
+- iPhone: abra no Safari, toque em Compartilhar e escolha “Adicionar à Tela de Início”.
+- Computador: use a opção de instalação do navegador, quando disponível.
+
+## Importante sobre os dados
+Esta etapa não adiciona sincronização na nuvem. O ARISE continua usando o armazenamento local do navegador (`LocalStorage`). Portanto, os dados não passam automaticamente entre celular e computador, nem entre Android e iPhone. Antes de usar em outro aparelho, exporte um backup JSON pelo próprio ARISE e guarde-o em local seguro. A sincronização entre dispositivos será uma etapa separada, com autenticação e banco de dados.
+
+## Observação offline
+O Service Worker guarda a interface para permitir a reabertura após o primeiro carregamento online. Isso não sincroniza dados nem substitui backups. Em caso de atualização futura do aplicativo, o cache será renovado pela versão do Service Worker.
